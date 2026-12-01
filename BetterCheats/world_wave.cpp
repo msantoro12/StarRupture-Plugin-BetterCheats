@@ -244,12 +244,12 @@ namespace BetterCheats::Panels::Wave
 		void MarkPauseWritten(bool written)
 		{
 			g_pauseWritten = written;
-			SessionConfig::Set(kPauseMark, written);
+			SessionConfig::SetSaved(kPauseMark, written);
 		}
 
 		void CaptureWavePause()
 		{
-			const bool ours = SessionConfig::Get(kPauseMark, false);
+			const bool ours = SessionConfig::GetSaved(kPauseMark, false);
 			const bool* actorPause = BetterCheats::Fields::CrWaveTimerActor_bPause.In(TimerActor());
 			g_earlierPause      = !ours && TimerRead(BetterCheats::Fields::CrEnviroWaveTimerSubsystem_bPause, false);
 			g_earlierActorPause = !ours && actorPause && *actorPause;

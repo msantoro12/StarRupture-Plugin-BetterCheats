@@ -182,6 +182,7 @@
     <ClInclude Include="plugin_config.h" />
     <ClInclude Include="plugin_helpers.h" />
     <ClInclude Include="session_config.h" />
+    <ClInclude Include="session_store.h" />
     <ClInclude Include="json.hpp" />
     <ClInclude Include="json_fwd.hpp" />
   </ItemGroup>

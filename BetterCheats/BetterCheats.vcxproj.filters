@@ -85,6 +85,9 @@
     <ClInclude Include="session_config.h">
       <Filter>Plugin Core\Helpers</Filter>
     </ClInclude>
+    <ClInclude Include="session_store.h">
+      <Filter>Plugin Core\Helpers</Filter>
+    </ClInclude>
     <ClInclude Include="keybind_picker.h">
       <Filter>Plugin Core\Helpers</Filter>
     </ClInclude>

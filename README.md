@@ -194,6 +194,17 @@ In game, a Producers and a Consumers table list every building, each with a numb
 
 **Mute wind in the pause menu** (off by default; also on the loader's config page as `Audio/MuteWindInPauseMenu`). While the pause menu is open, the game's looping wind sounds are held at zero volume, and they get their volume back when it closes. Only the wind loops are touched; other sounds play as usual. Wind loops that start while the menu is open are caught within about a second. The option shows as off if a game update changes something it needs.
 
+### Cheat settings <sup>[✦](#msantoro12)</sup>
+
+**Cheat settings** (also on the loader's config page as `General/CheatSettings`) sets where your cheat choices are kept:
+
+- **Every game** (default): one set of choices for every world, save and server. Turn something on once and it is on everywhere, including a new world that has no save name yet.
+- **Per save**: each save keeps its own choices, and a new save starts with every cheat off.
+
+The first time Every game is in use it starts from the choices in your most recently used save file, so what you already set carries over. Your existing save files are never changed or deleted. Switching takes effect straight away: the current choices are saved, then the other set is loaded and applied. Settings that describe a world rather than a choice (what a world looked like before a cheat touched it) always stay with that save. In someone else's game, the rows that are greyed out stay greyed out in both modes.
+
+---
+
 ## Console
 
 Mod console commands:
@@ -206,7 +217,7 @@ The version object map can switch a section off while the game runs. The section
 
 ## Per-save settings
 
-Toggles, locks and values are saved to `Plugins\BetterCheats\<SessionName>.json` (illegal filename characters become `_`) about a second after a change, and re-applied when the save finishes loading, including on plugin hot-reload. Not saved there: Corporations and Skills (written to the save) and Saved Presets (global).
+Toggles, locks and values are saved about a second after a change and re-applied when the save finishes loading, including on plugin hot-reload. In **Per save** mode they go to `Plugins\BetterCheats\<SessionName>.json` (illegal filename characters become `_`). In **Every game** mode (the default) they go to `Plugins\BetterCheats\EveryGame.shared`, and the save's own `.json` keeps only what describes that world. Not saved there: Corporations and Skills (written to the save) and Saved Presets (global).
 
 ---
 
@@ -221,6 +232,7 @@ Config is stored in `Plugins\config\BetterCheats.ini` and is generated on first 
 | `Menu` | `ToggleKey` | `F10` | Key to open / close the BetterCheats menu |
 | `Keybinds` | `NoClipKey` | `F9` | Key to toggle No Clip on / off without opening the menu |
 | `Audio` | `MuteWindInPauseMenu` | `false` | `true` or `false` -- silences the wind loops while the pause menu is open |
+| `General` | `CheatSettings` | `EveryGame` | `EveryGame` or `PerSave` -- one set of cheat choices for every game, or one per save |
 
 Both keys can be rebound at runtime via the modloader's keybind settings, and the No Clip key from **Player -> Movement**; the change takes effect immediately and is written back to the .ini.
 

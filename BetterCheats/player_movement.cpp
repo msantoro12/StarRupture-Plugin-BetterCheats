@@ -757,8 +757,8 @@ namespace BetterCheats::Panels::Movement
 			g_rawBaselineReady.store(true);
 
 			for (int r = 0; r < kRawCount; ++r)
-				SessionConfig::Set(RawBaselineKey(kRaws[r].key), g_rawBaseline[r].load());
-			SessionConfig::Set("playerMovement.baselineCaptured", true);
+				SessionConfig::SetSaved(RawBaselineKey(kRaws[r].key), g_rawBaseline[r].load());
+			SessionConfig::SetSaved("playerMovement.baselineCaptured", true);
 
 			LOG_INFO("Movement: captured stock baseline for %d raw fields.", kRawCount);
 		}
@@ -1669,7 +1669,7 @@ namespace BetterCheats::Panels::Movement
 		// baseline is what stops a plugin hot-reload re-reading an already-cheated
 		// component and calling those values "stock".
 		EnsureRawDefaults();
-		const bool haveBaseline = SessionConfig::Get("playerMovement.baselineCaptured", false);
+		const bool haveBaseline = SessionConfig::GetSaved("playerMovement.baselineCaptured", false);
 		for (int r = 0; r < kRawCount; ++r)
 		{
 			float value = SessionConfig::Get(RawConfigKey(kRaws[r].key), 1.0f);
@@ -1677,7 +1677,7 @@ namespace BetterCheats::Panels::Movement
 			if (value > kRaws[r].maxValue) value = kRaws[r].maxValue;
 			g_rawValues[r].store(value);
 
-			g_rawBaseline[r].store(SessionConfig::Get(RawBaselineKey(kRaws[r].key), 0.0f));
+			g_rawBaseline[r].store(SessionConfig::GetSaved(RawBaselineKey(kRaws[r].key), 0.0f));
 		}
 		g_rawBaselineReady.store(haveBaseline);
 

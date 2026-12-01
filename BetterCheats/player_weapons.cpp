@@ -1282,7 +1282,9 @@ namespace BetterCheats::Panels::Weapons
 				if (g_restockFailures.fetch_add(1) + 1 >= kRestockMaxFailures)
 				{
 					g_autoRestock.store(false);
-					SessionConfig::Set("playerWeapons.autoRestock", false);
+					// The failure belongs to this world; the shared choice stays on.
+					if (!SessionConfig::ChoicesShared())
+						SessionConfig::Set("playerWeapons.autoRestock", false);
 					LOG_WARN("Weapons: auto-restock disabled itself -- %d adds of '%s' returned "
 						"nothing (target %s inventory).",
 						kRestockMaxFailures, ammo->GetName().c_str(),

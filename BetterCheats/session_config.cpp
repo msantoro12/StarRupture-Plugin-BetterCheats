@@ -1,6 +1,7 @@
 #include "session_config.h"
 #include "plugin_helpers.h"
 #include "aob_patterns.h"
+#include "session_store.h"
 
 #include "Chimera_classes.hpp"
 #include "Engine_classes.hpp"
@@ -8,6 +9,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <Windows.h>
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -30,20 +32,34 @@ namespace BetterCheats::SessionConfig
 		// crash right after an edit loses at most this much.
 		constexpr std::chrono::milliseconds kCommitDebounce{ 1000 };
 
+		// One JSON document and whether it holds edits not yet on disk. Set() only
+		// ever marks `dirty`; Commit() is the only thing that clears it, and the
+		// only thing that touches disk. Guarded by g_mutex -- the UI/render thread
+		// stages edits, the game-thread tick (and Shutdown/Reload, whichever
+		// thread they land on) flush them, and both sides must see one
+		// consistent view.
+		struct Store
+		{
+			nlohmann::json    data = nlohmann::json::object();
+			bool              dirty = false;
+			Clock::time_point lastCommit{};
+		};
+
 		std::mutex     g_mutex;
 		std::string    g_configDir;
 		std::string    g_sessionName;
-		nlohmann::json g_data;
+		// The save's own file: world state always, and the choices too in Per save.
+		Store          g_save;
+		// Every game: the one set of choices shared by every world.
+		Store          g_shared;
+		bool           g_sharedLoaded = false;
+		bool           g_everyGame = true;
+		// -1 none, else the mode asked for; set off the game thread, taken on the tick.
+		std::atomic<int> g_everyGameRequest{ -1 };
+		// A world ended and the next has not loaded: every key reads as its default.
+		bool           g_betweenWorlds = false;
 		bool           g_loaded = false;
 		uint32_t       g_generation = 0;
-
-		// Set() only ever marks this; Commit() is the only thing that clears
-		// it, and the only thing that touches disk. Guarded by g_mutex, same
-		// as g_data -- the UI/render thread stages edits, the game-thread
-		// tick (and Shutdown/Reload, whichever thread they land on) flush
-		// them, and both sides must see one consistent view.
-		bool           g_dirty = false;
-		Clock::time_point g_lastCommit{};
 
 		// The plugin DLL's own directory — used as the base for the per-plugin
 		// config folder. Resolved via the address of this function rather than
@@ -84,6 +100,89 @@ namespace BetterCheats::SessionConfig
 		std::string GetConfigPath()
 		{
 			return g_configDir + "\\" + SanitizeFileName(g_sessionName) + ".json";
+		}
+
+		std::string GetSharedPath()
+		{
+			return g_configDir + "\\" + SessionStore::kSharedFileName;
+		}
+
+		enum class ReadResult { Missing, Parsed, Unreadable };
+
+		ReadResult ReadJsonFile(const std::string& path, nlohmann::json& out)
+		{
+			std::ifstream file(path);
+			if (!file.is_open())
+				return ReadResult::Missing;
+			try
+			{
+				file >> out;
+				return ReadResult::Parsed;
+			}
+			catch (...)
+			{
+				return ReadResult::Unreadable;
+			}
+		}
+
+		// Temp file, then a replace that is atomic on the same volume (tempPath
+		// and path share a directory), so a crash never leaves neither file.
+		bool WriteJsonFile(const std::string& path, const nlohmann::json& data)
+		{
+			const std::string tempPath = path + ".tmp";
+
+			std::ofstream file(tempPath, std::ios::trunc);
+			if (!file.is_open())
+			{
+				LOG_WARN("SessionConfig: Commit — failed to open temp file '%s'.", tempPath.c_str());
+				return false;
+			}
+
+			file << data.dump(2);
+			file.close();
+			if (file.fail())
+			{
+				LOG_WARN("SessionConfig: Commit — failed writing temp file '%s'.", tempPath.c_str());
+				return false;
+			}
+
+			std::error_code ec;
+			std::filesystem::rename(tempPath, path, ec);
+			if (ec)
+			{
+				LOG_WARN("SessionConfig: Commit — replacing '%s' failed: %s", path.c_str(), ec.message().c_str());
+				return false;
+			}
+			return true;
+		}
+
+		// Writes the store if it has staged edits; a failed write leaves it
+		// dirty so the next call tries again.
+		void CommitStore(Store& store, const std::string& path, bool force)
+		{
+			if (!store.dirty)
+				return;
+
+			if (!force)
+			{
+				const Clock::time_point now = Clock::now();
+				if (store.lastCommit != Clock::time_point{} && now - store.lastCommit < kCommitDebounce)
+					return;   // still dirty -- the next tick (or a forced flush) will catch it
+			}
+
+			if (!WriteJsonFile(path, store.data))
+				return;
+
+			store.dirty      = false;
+			store.lastCommit = Clock::now();
+			LOG_DEBUG("SessionConfig: committed '%s'.", path.c_str());
+		}
+
+		// Where a choice lives: the shared store while Every game is on and it is
+		// loaded, otherwise the save's own.
+		Store& ChoiceStore()
+		{
+			return (g_everyGame && g_sharedLoaded) ? g_shared : g_save;
 		}
 
 		// Must run on the game thread — touches UWorld/UObject state.
@@ -141,6 +240,95 @@ namespace BetterCheats::SessionConfig
 
 			return nlohmann::json::json_pointer("/" + pointer);
 		}
+
+		nlohmann::json GetFrom(const Store& store, const std::string& path, const nlohmann::json& defaultValue)
+		{
+			const auto pointer = ToJsonPointer(path);
+			if (!store.data.contains(pointer))
+			{
+				LOG_DEBUG("SessionConfig: Get('%s') — not found, returning default.", path.c_str());
+				return defaultValue;
+			}
+
+			LOG_DEBUG("SessionConfig: Get('%s') — found.", path.c_str());
+			return store.data.at(pointer);
+		}
+
+		void SetIn(Store& store, const std::string& path, const nlohmann::json& value)
+		{
+			const auto pointer = ToJsonPointer(path);
+			if (store.data.contains(pointer) && store.data.at(pointer) == value)
+			{
+				// Same value already staged/committed -- nothing changed, so
+				// nothing to write. A caller re-asserting a value it didn't
+				// actually change (e.g. a per-tick compose row re-confirming its
+				// own last write) must never mark the config dirty on its own.
+				return;
+			}
+
+			store.data[pointer] = value;
+			store.dirty = true;
+
+			LOG_DEBUG("SessionConfig: staged '%s' = %s for the next commit.", path.c_str(), value.dump().c_str());
+		}
+
+		// First run of Every game: starts the shared choices from the save file
+		// written most recently, so choices made before this setting existed carry
+		// over. The save files are only read. One that will not parse is skipped
+		// for the next newest; with none usable the choices start at their defaults.
+		void SeedShared()
+		{
+			std::vector<SessionStore::SeedCandidate> files;
+			std::error_code ec;
+			for (std::filesystem::directory_iterator it(g_configDir, ec), end; !ec && it != end; it.increment(ec))
+			{
+				std::error_code entryEc;
+				if (!it->is_regular_file(entryEc) || entryEc)
+					continue;
+				const auto written = it->last_write_time(entryEc);
+				if (!entryEc)
+					files.push_back({ it->path().filename().string(), written });
+			}
+
+			for (const SessionStore::SeedCandidate& file : SessionStore::SeedOrder(std::move(files)))
+			{
+				nlohmann::json data;
+				if (ReadJsonFile(g_configDir + "\\" + file.fileName, data) != ReadResult::Parsed || !data.is_object())
+					continue;
+
+				g_shared.data  = std::move(data);
+				g_shared.dirty = true;
+				CommitStore(g_shared, GetSharedPath(), true);
+				LOG_INFO("SessionConfig: Every game choices started from '%s'.", file.fileName.c_str());
+				return;
+			}
+		}
+
+		// Reads the shared choices into memory, seeding the file first if there is none.
+		void LoadShared()
+		{
+			g_shared = Store{};
+
+			const std::string path = GetSharedPath();
+			std::error_code staleEc;
+			std::filesystem::remove(path + ".tmp", staleEc);
+
+			switch (ReadJsonFile(path, g_shared.data))
+			{
+				case ReadResult::Missing:
+					SeedShared();
+					break;
+				case ReadResult::Unreadable:
+					LOG_WARN("SessionConfig: failed to parse '%s' — starting with an empty config.", SessionStore::kSharedFileName);
+					g_shared.data = nlohmann::json::object();
+					break;
+				case ReadResult::Parsed:
+					break;
+			}
+			if (!g_shared.data.is_object())
+				g_shared.data = nlohmann::json::object();
+			g_sharedLoaded = true;
+		}
 	}
 
 	void Initialize(IPluginSelf* self)
@@ -163,17 +351,61 @@ namespace BetterCheats::SessionConfig
 	void Shutdown()
 	{
 		// Force -- this is the last chance to write anything staged since the
-		// last debounced commit. Plain file I/O + the in-memory g_data below,
+		// last debounced commit. Plain file I/O + the in-memory stores below,
 		// no UObject access, so it's fine even when PluginShutdown is running
 		// off the game thread (the loader's RELOAD path).
 		Commit(true);
 
 		std::lock_guard<std::mutex> lock(g_mutex);
 		LOG_DEBUG("SessionConfig: shutting down — discarding session '%s'.", g_sessionName.c_str());
-		g_data.clear();
+		g_save = Store{};
+		g_shared = Store{};
 		g_sessionName.clear();
 		g_loaded  = false;
-		g_dirty   = false;
+		g_sharedLoaded = false;
+		g_betweenWorlds = false;
+	}
+
+	bool SetEveryGame(bool everyGame)
+	{
+		Commit(true);
+
+		std::lock_guard<std::mutex> lock(g_mutex);
+		if (g_everyGame == everyGame)
+			return false;
+
+		g_everyGame = everyGame;
+		g_shared = Store{};
+		g_sharedLoaded = false;
+		// With no world to read them for, the choices load with the next one.
+		if (g_everyGame && g_loaded && !g_betweenWorlds)
+			LoadShared();
+		++g_generation;
+		LOG_INFO("SessionConfig: cheat settings are now %s.", g_everyGame ? "every game" : "per save");
+		return true;
+	}
+
+	void RequestEveryGame(bool everyGame)
+	{
+		g_everyGameRequest = everyGame ? 1 : 0;
+	}
+
+	bool ApplyEveryGameRequest()
+	{
+		const int request = g_everyGameRequest.exchange(-1);
+		return request >= 0 && SetEveryGame(request == 1);
+	}
+
+	bool IsEveryGame()
+	{
+		std::lock_guard<std::mutex> lock(g_mutex);
+		return g_everyGame;
+	}
+
+	bool ChoicesShared()
+	{
+		std::lock_guard<std::mutex> lock(g_mutex);
+		return g_everyGame && g_sharedLoaded;
 	}
 
 	void StartUnsaved()
@@ -182,28 +414,45 @@ namespace BetterCheats::SessionConfig
 
 		std::lock_guard<std::mutex> lock(g_mutex);
 		g_sessionName.clear();
-		g_data   = nlohmann::json::object();
-		g_dirty  = false;
+		g_save   = Store{};
 		g_loaded = true;
+		g_betweenWorlds = false;
+		g_sharedLoaded = false;
+		if (g_everyGame)
+			LoadShared();
+		++g_generation;
+	}
+
+	void BetweenWorlds()
+	{
+		Commit(true);
+
+		std::lock_guard<std::mutex> lock(g_mutex);
+		g_sessionName.clear();
+		g_save   = Store{};
+		g_shared = Store{};
+		g_sharedLoaded = false;
+		g_loaded = true;
+		g_betweenWorlds = true;
 		++g_generation;
 	}
 
 	void Reload()
 	{
 		// Flush whatever the OUTGOING session left dirty before switching --
-		// otherwise the g_data reset below silently drops an edit that was
+		// otherwise the reset below silently drops an edit that was
 		// still waiting out the debounce window.
 		Commit(true);
 
 		std::string sessionName = ResolveSessionName();
 		if (sessionName.empty())
 		{
-			LOG_INFO("SessionConfig: no session name — settings are not saved until a named session loads.");
+			LOG_INFO("SessionConfig: no session name — settings are not saved per save until a named session loads.");
 			// An unsaved config that is already running keeps what was staged in it.
 			bool unsaved = false;
 			{
 				std::lock_guard<std::mutex> lock(g_mutex);
-				unsaved = g_loaded && g_sessionName.empty();
+				unsaved = g_loaded && g_sessionName.empty() && !g_betweenWorlds;
 			}
 			if (!unsaved)
 				StartUnsaved();
@@ -213,8 +462,7 @@ namespace BetterCheats::SessionConfig
 		std::lock_guard<std::mutex> lock(g_mutex);
 
 		g_sessionName = std::move(sessionName);
-		g_data  = nlohmann::json::object();
-		g_dirty = false;
+		g_save = Store{};
 
 		const std::string configPath = GetConfigPath();
 		LOG_DEBUG("SessionConfig: resolved session name '%s'.", g_sessionName.c_str());
@@ -228,24 +476,24 @@ namespace BetterCheats::SessionConfig
 		std::error_code staleEc;
 		std::filesystem::remove(configPath + ".tmp", staleEc);
 
-		std::ifstream file(configPath);
-		if (file.is_open())
+		switch (ReadJsonFile(configPath, g_save.data))
 		{
-			try
-			{
-				file >> g_data;
+			case ReadResult::Parsed:
 				LOG_DEBUG("SessionConfig: parsed config file '%s'.", configPath.c_str());
-			}
-			catch (...)
-			{
+				break;
+			case ReadResult::Unreadable:
 				LOG_WARN("SessionConfig: failed to parse '%s' — starting with an empty config.", configPath.c_str());
-				g_data = nlohmann::json::object();
-			}
+				g_save.data = nlohmann::json::object();
+				break;
+			case ReadResult::Missing:
+				LOG_DEBUG("SessionConfig: no existing config file at '%s' — starting with an empty config.", configPath.c_str());
+				break;
 		}
-		else
-		{
-			LOG_DEBUG("SessionConfig: no existing config file at '%s' — starting with an empty config.", configPath.c_str());
-		}
+
+		g_betweenWorlds = false;
+		g_sharedLoaded = false;
+		if (g_everyGame)
+			LoadShared();
 
 		g_loaded = true;
 		++g_generation;
@@ -278,16 +526,15 @@ namespace BetterCheats::SessionConfig
 			LOG_DEBUG("SessionConfig: Get('%s') — no session loaded, returning default.", path.c_str());
 			return defaultValue;
 		}
+		return GetFrom(ChoiceStore(), path, defaultValue);
+	}
 
-		const auto pointer = ToJsonPointer(path);
-		if (!g_data.contains(pointer))
-		{
-			LOG_DEBUG("SessionConfig: Get('%s') — not found, returning default.", path.c_str());
+	nlohmann::json GetSaved(const std::string& path, const nlohmann::json& defaultValue)
+	{
+		std::lock_guard<std::mutex> lock(g_mutex);
+		if (!g_loaded)
 			return defaultValue;
-		}
-
-		LOG_DEBUG("SessionConfig: Get('%s') — found.", path.c_str());
-		return g_data.at(pointer);
+		return GetFrom(g_save, path, defaultValue);
 	}
 
 	void Set(const std::string& path, const nlohmann::json& value)
@@ -298,21 +545,15 @@ namespace BetterCheats::SessionConfig
 			LOG_DEBUG("SessionConfig: Set('%s') — no session loaded, ignoring.", path.c_str());
 			return;
 		}
+		SetIn(ChoiceStore(), path, value);
+	}
 
-		const auto pointer = ToJsonPointer(path);
-		if (g_data.contains(pointer) && g_data.at(pointer) == value)
-		{
-			// Same value already staged/committed -- nothing changed, so
-			// nothing to write. A caller re-asserting a value it didn't
-			// actually change (e.g. a per-tick compose row re-confirming its
-			// own last write) must never mark the config dirty on its own.
+	void SetSaved(const std::string& path, const nlohmann::json& value)
+	{
+		std::lock_guard<std::mutex> lock(g_mutex);
+		if (!g_loaded)
 			return;
-		}
-
-		g_data[pointer] = value;
-		g_dirty = true;
-
-		LOG_DEBUG("SessionConfig: staged '%s' = %s for the next commit.", path.c_str(), value.dump().c_str());
+		SetIn(g_save, path, value);
 	}
 
 	void Remove(const std::string& path)
@@ -321,12 +562,13 @@ namespace BetterCheats::SessionConfig
 		if (!g_loaded)
 			return;
 
+		Store& store = ChoiceStore();
 		const auto pointer = ToJsonPointer(path);
-		if (!g_data.contains(pointer))
+		if (!store.data.contains(pointer))
 			return;
 
-		g_data[pointer.parent_pointer()].erase(pointer.back());
-		g_dirty = true;
+		store.data[pointer.parent_pointer()].erase(pointer.back());
+		store.dirty = true;
 
 		LOG_DEBUG("SessionConfig: staged removal of '%s' for the next commit.", path.c_str());
 	}
@@ -334,48 +576,14 @@ namespace BetterCheats::SessionConfig
 	void Commit(bool force)
 	{
 		std::lock_guard<std::mutex> lock(g_mutex);
-		if (!g_loaded || !g_dirty || g_sessionName.empty())
+		if (!g_loaded)
 			return;
 
-		if (!force)
-		{
-			const Clock::time_point now = Clock::now();
-			if (g_lastCommit != Clock::time_point{} && now - g_lastCommit < kCommitDebounce)
-				return;   // still dirty -- the next tick (or a forced flush) will catch it
-		}
-
-		const std::string configPath = GetConfigPath();
-		const std::string tempPath   = configPath + ".tmp";
-
-		std::ofstream file(tempPath, std::ios::trunc);
-		if (!file.is_open())
-		{
-			LOG_WARN("SessionConfig: Commit — failed to open temp file '%s'.", tempPath.c_str());
-			return;   // stays dirty, tries again next time
-		}
-
-		file << g_data.dump(2);
-		file.close();
-		if (file.fail())
-		{
-			LOG_WARN("SessionConfig: Commit — failed writing temp file '%s'.", tempPath.c_str());
-			return;
-		}
-
-		// Atomic on the same volume -- always true here, tempPath and
-		// configPath share a directory. std::filesystem::rename replaces an
-		// existing target per the standard, so no separate remove-then-
-		// rename window where a crash could leave neither file behind.
-		std::error_code ec;
-		std::filesystem::rename(tempPath, configPath, ec);
-		if (ec)
-		{
-			LOG_WARN("SessionConfig: Commit — replacing '%s' failed: %s", configPath.c_str(), ec.message().c_str());
-			return;   // stays dirty, tries again next time; tempPath is left for the next attempt to overwrite
-		}
-
-		g_dirty      = false;
-		g_lastCommit = Clock::now();
-		LOG_DEBUG("SessionConfig: committed '%s'.", configPath.c_str());
+		// An unnamed session has no file of its own, so its save store never
+		// writes; the shared choices are not a save's file and always do.
+		if (!g_sessionName.empty())
+			CommitStore(g_save, GetConfigPath(), force);
+		if (g_sharedLoaded)
+			CommitStore(g_shared, GetSharedPath(), force);
 	}
 }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "plugin_interface.h"
+#include "session_store.h"
 
 namespace BetterCheatsConfig
 {
@@ -43,6 +44,13 @@ namespace BetterCheatsConfig
 			ConfigValueType::Boolean,
 			"false",
 			"Silence the wind loops while the pause menu is open"
+		},
+		{
+			"General",
+			"CheatSettings",
+			ConfigValueType::Choice,
+			BetterCheats::SessionStore::kEveryGame,
+			"Where your cheat choices are kept. EveryGame: one set for every world, save and server. PerSave: each save keeps its own|EveryGame|PerSave"
 		}
 	};
 
@@ -85,6 +93,21 @@ namespace BetterCheatsConfig
 		static bool SetMuteWindInPauseMenu(bool enabled)
 		{
 			return s_self && s_self->config->WriteBool(s_self, "Audio", "MuteWindInPauseMenu", enabled);
+		}
+
+		// True for Every game (the default), false for Per save.
+		static bool IsCheatSettingsEveryGame()
+		{
+			char buffer[32];
+			if (s_self && s_self->config->ReadString(s_self, "General", "CheatSettings", buffer, sizeof(buffer), BetterCheats::SessionStore::kEveryGame))
+				return BetterCheats::SessionStore::IsEveryGame(buffer);
+			return true;
+		}
+
+		static bool SetCheatSettings(bool everyGame)
+		{
+			return s_self && s_self->config->WriteString(s_self, "General", "CheatSettings",
+				everyGame ? BetterCheats::SessionStore::kEveryGame : BetterCheats::SessionStore::kPerSave);
 		}
 
 		// Returns the current toggle keybind string (e.g. "F10", "Ctrl+F10").

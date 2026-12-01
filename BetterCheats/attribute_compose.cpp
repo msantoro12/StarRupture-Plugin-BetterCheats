@@ -73,26 +73,26 @@ namespace BetterCheats
 
 	void RestoreIfStale(const std::string& keyPrefix, float& value)
 	{
-		if (!SessionConfig::Get(keyPrefix + ".stored", false))
+		if (!SessionConfig::GetSaved(keyPrefix + ".stored", false))
 			return;
 
-		const float storedWritten = SessionConfig::Get(keyPrefix + ".written", 0.0f);
+		const float storedWritten = SessionConfig::GetSaved(keyPrefix + ".written", 0.0f);
 		if (value != storedWritten)
 			return;   // not stale -- the game (or nothing) has touched it since
 
-		value = SessionConfig::Get(keyPrefix + ".game", value);
+		value = SessionConfig::GetSaved(keyPrefix + ".game", value);
 	}
 
 	void SaveComposeState(const std::string& keyPrefix, float game, float written)
 	{
-		SessionConfig::Set(keyPrefix + ".game", game);
-		SessionConfig::Set(keyPrefix + ".written", written);
-		SessionConfig::Set(keyPrefix + ".stored", true);
+		SessionConfig::SetSaved(keyPrefix + ".game", game);
+		SessionConfig::SetSaved(keyPrefix + ".written", written);
+		SessionConfig::SetSaved(keyPrefix + ".stored", true);
 	}
 
 	void ClearComposeState(const std::string& keyPrefix)
 	{
-		SessionConfig::Set(keyPrefix + ".stored", false);
+		SessionConfig::SetSaved(keyPrefix + ".stored", false);
 	}
 
 	ComposeStep ApplyComposedRow(ComposedAttribute& composed, const void* owner,

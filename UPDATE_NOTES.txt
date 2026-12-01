@@ -9,3 +9,4 @@
 - When you join someone else's game, your own settings for weapon Damage and Fire Rate, No Handheld Drill Overheat, Mining Boost, Plant Pickup, No Build Cost, No Stability Check and Unlock All Buildings no longer apply there, because nothing shows they take effect from your own game. Those rows are greyed out. Your saved settings are kept and still work in your own game
 - You can now install and update it from the ModLoader's Browse list.
 - Fixed: cheat choices from one world no longer carry into the next when a world ends, and item and building assets are no longer loaded in the gap between two worlds
+- New: Cheat settings (Misc page, or the loader's config page): Every game keeps one set of cheat choices for all your worlds, saves and servers. Per save keeps a set for each save, as before. Every game is the default and starts from the choices in your most recently used save, so nothing is lost; your saved files are left alone

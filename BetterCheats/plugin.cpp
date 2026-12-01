@@ -279,7 +279,7 @@ static void OnExperienceLoadComplete()
 static void ForgetWorldSettings()
 {
 	using namespace BetterCheats;
-	SessionConfig::StartUnsaved();
+	SessionConfig::BetweenWorlds();
 	DropQueuedClicks();
 	Panels::Building::ForgetWorld();
 	if (g_initRan.Stats)
@@ -340,6 +340,14 @@ static void OnWorldBeginPlay(SDK::UWorld* /*world*/)
 	BetterCheats::Panels::Power::ResumeSkippedScan();
 }
 
+// "Cheat settings" changed on the loader's config page. The menu's own control asks
+// the same way. The switch itself waits for the tick.
+static void OnConfigChanged(const char* section, const char* key, const char* /*newValue*/)
+{
+	if (section && key && !std::strcmp(section, "General") && !std::strcmp(key, "CheatSettings"))
+		BetterCheats::SessionConfig::RequestEveryGame(BetterCheatsConfig::Config::IsCheatSettingsEveryGame());
+}
+
 // PluginGameThreadCallback wrapper for the hot-reload path above.
 static void OnExperienceLoadCompleteOnGameThread(void* /*context*/)
 {
@@ -383,6 +391,12 @@ static void OnEngineTick(float deltaSeconds)
 	BetterCheats::CheatMenu::FollowFeature();
 	BetterCheats::CheatMenu::TickPendingClose();
 	BetterCheats::CheatMenu::TickPendingOpen();
+
+	// Switching "Cheat settings" commits the current store and loads the other. In a
+	// loaded world the choices are then applied again, through the same path a
+	// finished load takes.
+	if (BetterCheats::SessionConfig::ApplyEveryGameRequest() && g_sessionCurrent)
+		OnExperienceLoadComplete();
 
 	// Asks whether the deferring mod is running and has each building feature
 	// working in this game build, so those can be left to it. Game thread only; the answer is cached for
@@ -547,6 +561,7 @@ extern "C" {
 		}
 
 		BetterCheats::SessionConfig::Initialize(self);
+		BetterCheats::SessionConfig::SetEveryGame(BetterCheatsConfig::Config::IsCheatSettingsEveryGame());
 
 		LOG_INFO("Initializing game context and panels...");
 		BetterCheats::GameContext::Initialize(self);
@@ -660,6 +675,7 @@ extern "C" {
 		self->hooks->Input->RegisterKeybind(EModKey::Q, EModKeyEvent::Pressed, &OnCloseKeyPressed);
 
 		SeedWasOn();
+		self->hooks->UI->RegisterOnConfigChanged(self, &OnConfigChanged);
 		self->hooks->Engine->RegisterOnTick(&OnEngineTick);
 		self->hooks->World->RegisterOnExperienceLoadComplete(&OnExperienceLoadComplete);
 		self->hooks->World->RegisterOnAfterWorldEndPlay(&OnAfterWorldEndPlay);
@@ -701,6 +717,7 @@ extern "C" {
 			g_self->hooks->Input->UnregisterKeybindByName(toggleKey, EModKeyEvent::Pressed, &OnToggleMenuPressed);
 			g_self->hooks->Input->UnregisterKeybind(EModKey::Escape, EModKeyEvent::Pressed, &OnCloseKeyPressed);
 			g_self->hooks->Input->UnregisterKeybind(EModKey::Q, EModKeyEvent::Pressed, &OnCloseKeyPressed);
+			g_self->hooks->UI->UnregisterOnConfigChanged(g_self, &OnConfigChanged);
 			g_self->hooks->Engine->UnregisterOnTick(&OnEngineTick);
 			g_self->hooks->World->UnregisterOnExperienceLoadComplete(&OnExperienceLoadComplete);
 			g_self->hooks->World->UnregisterOnAfterWorldEndPlay(&OnAfterWorldEndPlay);
