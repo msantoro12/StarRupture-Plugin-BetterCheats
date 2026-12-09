@@ -533,6 +533,11 @@ namespace BetterCheats::Panels::Building
 			SDK::AGameStateBase* gs = SDK::UGameplayStatics::GetGameState(world);
 			if (!gs) return nullptr;
 
+			// GameState is replicated: on a client it is briefly a different class
+			// than ACrGameStateBase, so the keeper would be read past the object.
+			SDK::UClass* gameStateClass = SDK::ACrGameStateBase::StaticClass();
+			if (!gameStateClass || !gs->IsA(gameStateClass)) return nullptr;
+
 			return BetterCheats::Fields::ValueOr(BetterCheats::Fields::CrGameStateBase_TechnologyKeeper, static_cast<SDK::ACrGameStateBase*>(gs));
 		}
 	}

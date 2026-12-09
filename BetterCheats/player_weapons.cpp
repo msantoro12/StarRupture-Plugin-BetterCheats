@@ -1943,8 +1943,8 @@ namespace BetterCheats::Panels::Weapons
 			if (!CdoRetryDue(profile.baseRetryCooldown, deltaSeconds))
 				return;
 
-			void* object = FindObjectByName(profile.raw.c_str());
-			if (!object)
+			auto* object = static_cast<SDK::UObject*>(FindObjectByName(profile.raw.c_str()));
+			if (!object || !object->IsA(SDK::UCrWeaponItemDataBase::StaticClass()))
 			{
 				if (!profile.baseLoggedMiss)
 				{
