@@ -17,6 +17,7 @@
 #include "AuItems_classes.hpp"
 #include "Engine_classes.hpp"
 #include "plugin_map.h"
+#include "player_lookup.h"
 #include "map_fields.h"
 #include "plugin_images.h"
 #include "server_link.h"
@@ -390,7 +391,8 @@ namespace BetterCheats::Panels::Items
 				}
 				LOG_DEBUG("Item Spawner: controller=%p Pawn=%p", controller, controller->Pawn);
 
-				auto* character = static_cast<SDK::ACrCharacterPlayerBase*>(controller->Pawn);
+				// Class-checked: the pawn is not always the player character (level transition, join).
+				SDK::ACrCharacterPlayerBase* character = BetterCheats::GetLocalCharacter();
 				SDK::UCrInventoryComponent* inventory = character ? BetterCheats::Fields::ValueOr(BetterCheats::Fields::CrCharacterPlayerBase_InventoryComponent, character) : nullptr;
 				if (!inventory)
 				{

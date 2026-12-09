@@ -100,12 +100,14 @@ namespace BetterCheats::SessionConfig
 					return "";
 				}
 
-				SDK::UCrGameInstance* gameInstance = reinterpret_cast<SDK::UCrGameInstance*>(SDK::UGameplayStatics::GetGameInstance(world));
-				if (!gameInstance)
+				SDK::UGameInstance* baseInstance = SDK::UGameplayStatics::GetGameInstance(world);
+				if (!baseInstance || !baseInstance->IsA(SDK::UCrGameInstance::StaticClass()))
 				{
 					LOG_DEBUG("SessionConfig: ResolveSessionName - no game instance.");
 					return "";
 				}
+
+				auto* gameInstance = static_cast<SDK::UCrGameInstance*>(baseInstance);
 
 				// UCrGameInstance::ServerSessionName — not present in the generated SDK
 				// (folded into the trailing padding bytes), but populated on load even
