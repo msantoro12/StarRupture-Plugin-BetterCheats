@@ -1075,6 +1075,15 @@ namespace BetterCheats::Panels::Building
 		// ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingStretchProp
 		constexpr int kTableFlags    = (1 << 6) | (1 << 9) | (3 << 13);
 
+		// With nothing left to set here, a page of greyed rows says no more than this.
+		if (Defer::DeferredTo("no-build-cost") && Defer::DeferredTo("no-stability-check")
+			&& Defer::DeferredTo("deconstruct-windows") && Defer::DeferredTo("build-anywhere")
+			&& Defer::DeferredTo("unlock-all-buildings") && Defer::DeferredTo("unlock-all-recipes"))
+		{
+			imgui->TextWrapped("Best Builder handles building. Its settings are in Best Builder's page.");
+			return;
+		}
+
 		if (const Features::Why shared = SharedHold(); shared != Features::Why::Live)
 			imgui->TextWrapped(Features::ReasonText(shared));
 
