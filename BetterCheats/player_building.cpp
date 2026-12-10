@@ -709,11 +709,10 @@ namespace BetterCheats::Panels::Building
 			{
 				LOG_INFO("Building: CheckMainMeshCollision and GetBoxCollisionResult hooks installed");
 				if (UsesSnapState())
-					LOG_INFO("Building: snapped actors read through ACrAPHelper::SnapState (+0x%X, array +0x%X), because this game build has it; offsets from the loader%s",
-						BetterCheats::Fields::CrAPHelper_SnapState.offset, BetterCheats::Fields::CrHelperSnapState_SnappedActors.offset,
-						BetterCheats::Fields::kDevLabel ? " (version map or live reflection, else this dev build's CL-131596 copy)" : "");
+					LOG_INFO("Building: snapped actors read through ACrAPHelper::SnapState (+0x%X, list +0x%X), offsets answered by the loader from the game's reflection data",
+						BetterCheats::Fields::CrAPHelper_SnapState.offset, BetterCheats::Fields::CrHelperSnapState_SnappedActors.offset);
 				else
-					LOG_INFO("Building: snapped actors read from ACrAPHelper::SnappedActors by name, because ACrAPHelper::SnapState did not resolve on this game build");
+					LOG_INFO("Building: ACrAPHelper::SnapState did not resolve on this game build; snapped actors are looked up by name as ACrAPHelper::SnappedActors in the game's reflection data");
 			}
 			else
 			{

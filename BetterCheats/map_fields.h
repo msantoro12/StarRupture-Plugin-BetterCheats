@@ -369,16 +369,6 @@ namespace BetterCheats::Fields
 	inline auto CrHelperSnapState_SnappedActors = BC_FIELD(FCrHelperSnapState, SnappedActors);
 	inline PluginLazyField<SDK::TArray<SDK::AActor*>> CrAPHelper_SnappedActors{ "SnappedActors" };
 
-	// Rows for a game build the version map does not cover yet, offered by dev
-	// builds only. The loader picks by the running build and prefers the map.
-#ifdef MODLOADER_BUILD_TAG
-	inline constexpr bool kDevLabel = std::string_view(MODLOADER_BUILD_TAG).find("-dev.") != std::string_view::npos;
-#else
-	inline constexpr bool kDevLabel = false;
-#endif
-	inline constexpr PluginFieldCandidate kCrAPHelper_SnapStateDevRows[] = { { 131596, 0x870, 0x50, 0, nullptr } };
-	inline constexpr PluginFieldCandidate kCrHelperSnapState_SnappedActorsDevRows[] = { { 131596, 0x0, 0x10, 0, nullptr } };
-
 	// ACrPlayerControllerBase
 	inline auto CrPlayerControllerBase_PlayerSkills = BC_FIELD(ACrPlayerControllerBase, PlayerSkills);
 
@@ -570,10 +560,7 @@ namespace BetterCheats::Fields
 		all = ResolveNative(scanner, self, GameplayEffectSpec_SetByCallerNameMagnitudes, kGameplayEffectSpec_SetByCallerNameMagnitudesRows) && all;
 		all = ResolveNative(scanner, self, GameplayEffectSpec_SetByCallerTagMagnitudes, kGameplayEffectSpec_SetByCallerTagMagnitudesRows) && all;
 		// A miss turns off Features::BuildAnywhereSnapState only, so not counted in `all`.
-		PluginMap::ResolveField(scanner, self, CrAPHelper_SnapState,
-			kDevLabel ? kCrAPHelper_SnapStateDevRows : nullptr, kDevLabel ? 1u : 0u);
-		PluginMap::ResolveField(scanner, self, CrHelperSnapState_SnappedActors,
-			kDevLabel ? kCrHelperSnapState_SnappedActorsDevRows : nullptr, kDevLabel ? 1u : 0u);
+		PluginMap::ResolveFields(scanner, self, CrAPHelper_SnapState, CrHelperSnapState_SnappedActors);
 		all = PluginMap::ResolveFields(scanner, self,
 			AuWeaponItemDataBase_bIsUsingDamageFalloff, MassEnemyCharacterBase_bIsInPool, MassEnemyCharacterBase_AllowedAttackDistance,
 			MassEnemyCharacterBase_AllowedAttackConeHalfAngle, MassEnemyCharacterBase_AllowedBuildingAttackDistance,
