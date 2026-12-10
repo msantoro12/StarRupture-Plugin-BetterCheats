@@ -361,10 +361,23 @@ namespace BetterCheats::Fields
 
 	// ACrAPHelper
 	inline auto CrAPHelper_BuildingData = BC_FIELD(ACrAPHelper, BuildingData);
-	// Absent on some builds (CL-128786 has no such member): found by name on first
-	// use, null there, and the one feature that reads it (Features::BuildAnywhere,
-	// "Place windows and benches anywhere") leaves collision alone.
+	// The actors a placement is snapped to, read by "Place windows and benches
+	// anywhere". Newer game builds keep them in ACrAPHelper::SnapState; the member
+	// is protected, so its built offset and size are given by hand. Older builds
+	// have the array on ACrAPHelper itself, found by name on first use.
+	inline PluginField<uint8_t> CrAPHelper_SnapState{ { "ACrAPHelper::SnapState", "ACrAPHelper", "SnapState", 0, 0x50, 0x870 } };
+	inline auto CrHelperSnapState_SnappedActors = BC_FIELD(FCrHelperSnapState, SnappedActors);
 	inline PluginLazyField<SDK::TArray<SDK::AActor*>> CrAPHelper_SnappedActors{ "SnappedActors" };
+
+	// Rows for a game build the version map does not cover yet, offered by dev
+	// builds only. The loader picks by the running build and prefers the map.
+#ifdef MODLOADER_BUILD_TAG
+	inline constexpr bool kDevLabel = std::string_view(MODLOADER_BUILD_TAG).find("-dev.") != std::string_view::npos;
+#else
+	inline constexpr bool kDevLabel = false;
+#endif
+	inline constexpr PluginFieldCandidate kCrAPHelper_SnapStateDevRows[] = { { 131596, 0x870, 0x50, 0, nullptr } };
+	inline constexpr PluginFieldCandidate kCrHelperSnapState_SnappedActorsDevRows[] = { { 131596, 0x0, 0x10, 0, nullptr } };
 
 	// ACrPlayerControllerBase
 	inline auto CrPlayerControllerBase_PlayerSkills = BC_FIELD(ACrPlayerControllerBase, PlayerSkills);
@@ -556,6 +569,11 @@ namespace BetterCheats::Fields
 		all = ResolveNative(scanner, self, CrUW_InventoryContainer_InventoryComponent, kCrUW_InventoryContainer_InventoryComponentRows) && all;
 		all = ResolveNative(scanner, self, GameplayEffectSpec_SetByCallerNameMagnitudes, kGameplayEffectSpec_SetByCallerNameMagnitudesRows) && all;
 		all = ResolveNative(scanner, self, GameplayEffectSpec_SetByCallerTagMagnitudes, kGameplayEffectSpec_SetByCallerTagMagnitudesRows) && all;
+		// A miss turns off Features::BuildAnywhereSnapState only, so not counted in `all`.
+		PluginMap::ResolveField(scanner, self, CrAPHelper_SnapState,
+			kDevLabel ? kCrAPHelper_SnapStateDevRows : nullptr, kDevLabel ? 1u : 0u);
+		PluginMap::ResolveField(scanner, self, CrHelperSnapState_SnappedActors,
+			kDevLabel ? kCrHelperSnapState_SnappedActorsDevRows : nullptr, kDevLabel ? 1u : 0u);
 		all = PluginMap::ResolveFields(scanner, self,
 			AuWeaponItemDataBase_bIsUsingDamageFalloff, MassEnemyCharacterBase_bIsInPool, MassEnemyCharacterBase_AllowedAttackDistance,
 			MassEnemyCharacterBase_AllowedAttackConeHalfAngle, MassEnemyCharacterBase_AllowedBuildingAttackDistance,
@@ -746,6 +764,12 @@ namespace BetterCheats::Features
 		Fields::CrAPHelper_BuildingData.key, Fields::AuActorPlacementData_BuildingID.key
 	} };
 
+	// Off on a game build without ACrAPHelper::SnapState: BuildAnywhere then reads
+	// the array on ACrAPHelper.
+	inline PluginMap::Feature BuildAnywhereSnapState{ "build-anywhere-snap-state", "Windows and benches anywhere: current snap list", {
+		Fields::CrAPHelper_SnapState.key, Fields::CrHelperSnapState_SnappedActors.key
+	} };
+
 	inline PluginMap::Feature DeconstructWindows{ "deconstruct-windows", "Deconstruct windows during waves", {
 		"ACrPlayerControllerBase::FindDeconstructibleTarget"
 	} };
@@ -806,7 +830,7 @@ namespace BetterCheats::Features
 	inline auto WithAll(Fn fn)
 	{
 		return fn(Stats, Movement, Weapons, GrenadeProbe, Mining, Inventory, InventorySlotSize, Items, Skills,
-			BuildFree, BuildUnlock, BuildAnywhere, DeconstructWindows, Enemies, Power, Corporations, Wave, SessionName, WindMute, StackSize, CheatMenu);
+			BuildFree, BuildUnlock, BuildAnywhere, BuildAnywhereSnapState, DeconstructWindows, Enemies, Power, Corporations, Wave, SessionName, WindMute, StackSize, CheatMenu);
 	}
 
 	// Declares every feature. Call before the resolves, so a miss lands on the

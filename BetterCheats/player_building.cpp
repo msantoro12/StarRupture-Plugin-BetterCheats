@@ -364,9 +364,46 @@ namespace BetterCheats::Panels::Building
 			    || (IsBenchId(id) && BenchesAnywhereOn());
 		}
 
+		// More snapped actors than this means the member is not the array it should be.
+		constexpr int32_t kMaxSnappedActors = 256;
+
+		bool UsesSnapState()
+		{
+			return PluginMap::IsResolved(BetterCheats::Fields::CrAPHelper_SnapState)
+			    && PluginMap::IsResolved(BetterCheats::Fields::CrHelperSnapState_SnappedActors);
+		}
+
+		// The helper's snapped actors, or null when this build has no known place
+		// for them or what is there is not a sane array. Read on the spot, never kept.
+		const SDK::TArray<SDK::AActor*>* SnappedActorsOf(SDK::ACrAPHelper* helper)
+		{
+			const SDK::TArray<SDK::AActor*>* snapped = nullptr;
+			if (UsesSnapState())
+			{
+				uint8_t* const state = BetterCheats::Fields::CrAPHelper_SnapState.In(static_cast<void*>(helper));
+				snapped = BetterCheats::Fields::CrHelperSnapState_SnappedActors.In(static_cast<const void*>(state));
+			}
+			else
+			{
+				IPluginHooks* const pluginHooks = GetHooks();
+				snapped = BetterCheats::Fields::CrAPHelper_SnappedActors.In(pluginHooks ? pluginHooks->ObjectProperties : nullptr, helper);
+			}
+
+			const bool sane = snapped && snapped->Num() >= 0 && snapped->Num() <= kMaxSnappedActors
+			    && snapped->Max() >= snapped->Num() && (snapped->Num() == 0 || snapped->IsValid());
+			if (!sane)
+			{
+				static std::atomic<bool> s_logged{ false };
+				if (!s_logged.exchange(true))
+					LOG_WARN("Building: the snapped actor list was not found or not usable on this game build; benches and windows anywhere will not relax collision");
+				return nullptr;
+			}
+			return snapped;
+		}
+
 		bool IsRelaxedPieceInHabitatSlot(SDK::ACrAPHelper* helper)
 		{
-			// SnappedActors, read below, is part of this feature: without it, or with the feature off, collision is left alone.
+			// The snapped actors, read below, are part of this feature: without them, or with the feature off, collision is left alone.
 			if (!Features::Usable(Features::BuildAnywhere))
 				return false;
 
@@ -375,16 +412,9 @@ namespace BetterCheats::Panels::Building
 			if (!helper || !buildingId || !IsRelaxedPiece(*buildingId))
 				return false;
 
-			IPluginHooks* const pluginHooks = GetHooks();
-			const SDK::TArray<SDK::AActor*>* snappedActors = BetterCheats::Fields::CrAPHelper_SnappedActors.In(pluginHooks ? pluginHooks->ObjectProperties : nullptr, helper);
+			const SDK::TArray<SDK::AActor*>* snappedActors = SnappedActorsOf(helper);
 			if (!snappedActors)
-			{
-				// This build's ACrAPHelper has no SnappedActors: leave collision alone.
-				static std::atomic<bool> s_logged{ false };
-				if (!s_logged.exchange(true))
-					LOG_WARN("Building: ACrAPHelper::SnappedActors not found on this game build; benches and windows anywhere will not relax collision");
 				return false;
-			}
 			for (SDK::AActor* snapped : *snappedActors)
 			{
 				if (IsHabitat(snapped))
@@ -678,6 +708,12 @@ namespace BetterCheats::Panels::Building
 			if (g_hookCheckMainMeshCollision && g_hookGetBoxCollisionResult)
 			{
 				LOG_INFO("Building: CheckMainMeshCollision and GetBoxCollisionResult hooks installed");
+				if (UsesSnapState())
+					LOG_INFO("Building: snapped actors read through ACrAPHelper::SnapState (+0x%X, array +0x%X), because this game build has it; offsets from the loader%s",
+						BetterCheats::Fields::CrAPHelper_SnapState.offset, BetterCheats::Fields::CrHelperSnapState_SnappedActors.offset,
+						BetterCheats::Fields::kDevLabel ? " (version map or live reflection, else this dev build's CL-131596 copy)" : "");
+				else
+					LOG_INFO("Building: snapped actors read from ACrAPHelper::SnappedActors by name, because ACrAPHelper::SnapState did not resolve on this game build");
 			}
 			else
 			{
